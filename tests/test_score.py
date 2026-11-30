@@ -70,3 +70,42 @@ def test_fatigue_failure_kills_score():
     r = score_switch(300.0, 0.95, 120.0, on_off=20.0, write_time_s=0.5, cycles=50.0)
     assert r.total == 0.0
     assert r.failed == ["cycles"]
+
+
+# ---------- M1-02: 欠けのある分子は別グループで順位付けする ----------
+
+from chemcomp.score import rank_candidates  # noqa: E402
+
+
+def _x(cycles):
+    # I-03 第2版の架空の分子 X に近い値。cycles だけを変える（None = 不明）
+    return score_switch(182.0, 0.89, 90.0, on_off=5.5, write_time_s=2.54, cycles=cycles)
+
+
+def test_missing_data_inflates_raw_score():
+    # 問題の再現: 疲労耐性が悪い分子 X は、そのデータがないだけで点が上がる
+    assert _x(None).total > _x(300.0).total
+
+
+def test_incomplete_never_ranked_above_complete():
+    results = {
+        "X": _x(300.0),  # そろっている・点は低め
+        "X_unknown": _x(None),  # 欠けあり・点は高く出る
+        "Y": score_switch(397.0, 0.95, 120.0, on_off=7.6, write_time_s=3.6, cycles=2e4),
+    }
+    ranking = rank_candidates(results)
+    assert [n for n, _ in ranking.complete] == ["Y", "X"]
+    assert [n for n, _ in ranking.incomplete] == ["X_unknown"]
+    # 1列にしても、欠けのある X_unknown は点が高くても、そろった X より後ろ
+    assert [n for n, _ in ranking.ordered()] == ["Y", "X", "X_unknown"]
+
+
+def test_ranking_ties_are_broken_by_name():
+    same = _x(300.0)
+    ranking = rank_candidates({"b": same, "a": same})
+    assert [n for n, _ in ranking.complete] == ["a", "b"]
+
+
+def test_is_complete_flag():
+    assert _x(300.0).is_complete
+    assert not _x(None).is_complete

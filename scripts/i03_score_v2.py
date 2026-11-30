@@ -19,7 +19,7 @@ import numpy as np
 from chemcomp.constants import ROOM_TEMPERATURE_K
 from chemcomp.double_well import half_life_s
 from chemcomp.photo import photo_rate_per_s
-from chemcomp.score import readout_on_off, score_switch
+from chemcomp.score import rank_candidates, readout_on_off, score_switch
 
 OUT_DIR = Path(__file__).resolve().parents[1] / "outputs" / "figures"
 
@@ -71,8 +71,10 @@ def main() -> None:
     fig, ax = plt.subplots(figsize=(8, 4))
     width = 0.8 / len(MOLECULES)
     x = np.arange(len(PART_LABELS))
+    results = {}
     for i, m in enumerate(MOLECULES):
         r, raw = evaluate(m)
+        results[m.name] = r
         print(f"=== {m.name} ===  総合スコア S = {r.total:.2f}")
         for name in PART_LABELS:
             d = r.parts.get(name)
@@ -91,7 +93,16 @@ def main() -> None:
     fig.tight_layout()
     fig.savefig(OUT_DIR / "i03_score_v2.png", dpi=150)
     plt.close(fig)
-    print(f"図を保存: {OUT_DIR / 'i03_score_v2.png'}")
+    print(f"図を保存: {OUT_DIR / 'i03_score_v2.png'}\n")
+
+    # M1-02: 欠けのある分子は別グループで順位付けする（点が高くても、そろった分子より上に来ない）
+    ranking = rank_candidates(results)
+    groups = [("データがそろった分子", ranking.complete), ("欠けのある分子（参考順位）", ranking.incomplete)]
+    for title, group in groups:
+        print(f"--- {title} ---")
+        for rank, (name, r) in enumerate(group, start=1):
+            note = f"   不明: {', '.join(r.missing)}" if r.missing else ""
+            print(f"  {rank}. {name:<22} S = {r.total:.2f}{note}")
 
 
 if __name__ == "__main__":
