@@ -10,6 +10,10 @@ LOG_DIR="${LOG_DIR:-./.claude-harness-logs}"
 COMPLETE_TOKEN="ALL_ISSUES_COMPLETED"
 # 非対話実行時の権限設定（環境に合わせて調整してください）
 CLAUDE_PERMISSION_FLAG="${CLAUDE_PERMISSION_FLAG:---permission-mode acceptEdits}"
+# 無人実行で許可するコマンドの一覧（テスト実行・コミットは許可、push・gh は禁止）。
+# 空白を含む許可（例: "Bash(uv run:*)"）が CLAUDE_PERMISSION_FLAG の単語分割で切れないよう、
+# 許可リストは JSON ファイルにまとめて --settings で渡す
+SETTINGS_FILE="${SETTINGS_FILE:-./harness-settings.json}"
 
 # ==========================================
 # 引数・事前チェック
@@ -27,6 +31,15 @@ fi
 
 if [[ ! -f "$ISSUES_FILE" ]]; then
   echo "Error: ${ISSUES_FILE} が見つかりません。"
+  exit 1
+fi
+
+if [[ ! -f "$SETTINGS_FILE" ]]; then
+  echo "Error: 許可設定 ${SETTINGS_FILE} が見つかりません（これがないとテストやコミットが承認待ちで止まります）。"
+  exit 1
+fi
+if ! jq -e '.permissions.allow | length > 0' "$SETTINGS_FILE" >/dev/null 2>&1; then
+  echo "Error: ${SETTINGS_FILE} が正しい JSON でないか、permissions.allow が空です。"
   exit 1
 fi
 
@@ -74,6 +87,7 @@ for ((i = 1; i <= MAX_ITERATIONS; i++)); do
     --resume "$MAIN_SESSION_ID" \
     --fork-session \
     $CLAUDE_PERMISSION_FLAG \
+    --settings "$SETTINGS_FILE" \
     --output-format json \
     > "$LOG_FILE"; then
 
