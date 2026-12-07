@@ -95,7 +95,10 @@ for ((i = 1; i <= MAX_ITERATIONS; i++)); do
     RESULT_TEXT=$(jq -r '.result // ""' "$LOG_FILE")
 
     # 全 Issue 完了シグナルの判定
-    if grep -q "$COMPLETE_TOKEN" <<< "$RESULT_TEXT"; then
+    # 報告文の途中で「トークンは出力しません」のように触れただけで誤判定しないよう、
+    # 「最後の空でない行にトークンがある」かつ「コミットが増えていない」ときだけ完了とみなす
+    LAST_LINE=$(printf '%s\n' "$RESULT_TEXT" | sed '/^[[:space:]]*$/d' | tail -n 1)
+    if [[ "$LAST_LINE" == *"$COMPLETE_TOKEN"* && "$(git rev-parse HEAD)" == "$HEAD_BEFORE" ]]; then
       echo -e "${ITER_ID}\t${FORKED_SESSION_ID}\tCOMPLETED" >> "$SESSION_MAP_FILE"
       echo "すべての Issue が完了しました。(Session: ${FORKED_SESSION_ID})"
       exit 0
