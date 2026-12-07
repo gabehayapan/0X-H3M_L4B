@@ -106,3 +106,51 @@ def test_rates_add_control_and_probe_contributions():
 def test_invalid_gate_rejected():
     with pytest.raises(ValueError):
         OpticalGate(make_switch(), CONC_M, 0.0, PROBE_NM, 1.0)
+
+
+# ---------- M2-09: 伝達曲線 ----------
+
+from chemcomp.components.optical_gate import not_estimate, photo_rate_ratio, transfer_curve  # noqa: E402
+
+
+def test_transfer_curve_matches_m2_01_estimate():
+    # 熱なし・形Aはプローブを吸わない → M2-01 の式 I_p·10^(−D·r/(1+r)) とぴったり一致する
+    gate = make_gate(probe_mw=1.0)
+    a = photo_rate_ratio(gate, CONTROL_NM)
+    inputs = np.array([0.0, 0.1, 1.0, 3.0, 10.0])
+    out = transfer_curve(gate, CONTROL_NM, inputs, ROOM_TEMPERATURE_K, include_thermal=False)
+    assert out == pytest.approx(1.0 * not_estimate(inputs / 1.0, 1.0, a), rel=1e-9)
+
+
+def test_transfer_curve_is_decreasing_from_full_probe():
+    gate = make_gate(probe_mw=1.0)
+    out = transfer_curve(gate, CONTROL_NM, np.linspace(0.0, 10.0, 21), ROOM_TEMPERATURE_K,
+                         include_thermal=False)
+    assert out[0] == pytest.approx(1.0)  # 入力 0 → p_B = 0 → プローブがそのまま通る
+    assert np.all(np.diff(out) < 0)  # NOT: 入力が強いほど暗い
+
+
+def test_on_off_ratios_reproduce_m2_01_table():
+    # 入力 0 と、プローブの 10 倍の入力での出力の比（a = 1）
+    expected = {0.5: 2.8, 1.0: 8.1, 2.0: 66.0, 3.0: 534.0}
+    for d, ratio in expected.items():
+        on, off = not_estimate(np.array([0.0, 10.0]), d, a=1.0)
+        assert on / off == pytest.approx(ratio, rel=0.02)
+
+
+def test_max_gain_is_ln10_times_d_times_a_at_zero_input():
+    # 傾きの大きさは入力 0 で最大になり、その値は ln(10)·D·a（しきい値がない）
+    for d in [0.5, 1.0, 2.0, 3.0]:
+        for a in [0.5, 1.0, 2.0]:
+            x = np.linspace(0.0, 10.0, 200001)
+            slope = np.abs(np.gradient(not_estimate(x, d, a), x))
+            assert np.argmax(slope) == 0
+            assert slope[0] == pytest.approx(np.log(10.0) * d * a, rel=1e-3)
+
+
+def test_photo_rate_ratio_definition():
+    # a = k_ph(制御光 1 mW/cm²) / k_ph(プローブ 1 mW/cm²)
+    gate = make_gate(probe_mw=1.0)
+    by_control = gate_rates(gate, control(1.0), ROOM_TEMPERATURE_K, include_thermal=False).k_ab
+    by_probe = gate_rates(gate, dark(100.0), ROOM_TEMPERATURE_K, include_thermal=False).k_ba
+    assert photo_rate_ratio(gate, CONTROL_NM) == pytest.approx(by_control / by_probe)

@@ -26,6 +26,10 @@ import numpy as np
 from chemcomp.components.memory_bit import LightPulse, SwitchParams, dark, rates_for_pulse
 from chemcomp.kinetics import Rates, Segment, simulate_protocol
 from chemcomp.optics import transmittance, transmitted_intensity
+from chemcomp.photo import photo_rate_per_s
+
+UNIT_INTENSITY_MW_CM2 = 1.0  # a を「光の強さ 1 mW/cm² あたり」で比べるための基準 [mW/cm²]
+STEADY_DURATION_S = 1.0  # 定常状態の計算でパルスに入れる長さ [s]（定常値は長さによらない。LightPulse の検証用）
 
 
 @dataclass(frozen=True)
@@ -97,6 +101,45 @@ def steady_state_p_b(gate: OpticalGate, control: LightPulse, temperature_k: floa
                      include_thermal: bool = True) -> float:
     """制御光を当て続けたときに落ち着く p_B（光定常状態）[−]。"""
     return gate_rates(gate, control, temperature_k, include_thermal).p_b_equilibrium
+
+
+def transfer_curve(gate: OpticalGate, control_nm: float, inputs_mw_cm2: np.ndarray,
+                   temperature_k: float, include_thermal: bool = True) -> np.ndarray:
+    """伝達曲線（M2-09）: 制御光（入力）の強さごとの、定常状態の出力 [mW/cm²]。
+
+    入力ごとに光定常状態の p_B を求め、そのときのプローブの透過光を出力とする。
+    """
+    inputs = np.asarray(inputs_mw_cm2, dtype=float)
+    p_b = [steady_state_p_b(gate, LightPulse(control_nm, float(x), STEADY_DURATION_S, "control"),
+                            temperature_k, include_thermal) for x in inputs]
+    return np.asarray(output_intensity(gate, np.array(p_b)))
+
+
+def photo_rate_ratio(gate: OpticalGate, control_nm: float) -> float:
+    """M2-01 の a [−]: 同じ強さ (mW/cm²) の制御光とプローブ光で、A→B と B→A の光反応の速さの比。
+
+        a = (σ_A(λc)·Φ_AB·F_c) / (σ_B(λp)·Φ_BA·F_p)     （F は同じ mW/cm² での光子フラックス）
+
+    制御光を形Aだけが、プローブ光を形Bだけが吸収するとき、熱を無視した定常状態は
+    p_B = r/(1 + r), r = a·(I_制御 / I_プローブ) になる。
+    """
+    lam_p = gate.probe_wavelength_nm
+    k_control = photo_rate_per_s(gate.switch.epsilon_a[control_nm], gate.switch.phi_ab,
+                                 UNIT_INTENSITY_MW_CM2, control_nm)  # [1/s]
+    k_probe = photo_rate_per_s(gate.switch.epsilon_b[lam_p], gate.switch.phi_ba,
+                               UNIT_INTENSITY_MW_CM2, lam_p)  # [1/s]
+    return k_control / k_probe
+
+
+def not_estimate(input_ratio: np.ndarray | float, absorbance_d: float, a: float) -> np.ndarray | float:
+    """M2-01 の見積もり式（薄い層・熱なし・ε_A(λp) = 0）: 出力 / I_プローブ [−]。
+
+        出力 / I_p = 10^(−D·r/(1 + r)),   r = a·(I_制御 / I_p)
+
+    入力 0 での傾き（最大ゲイン）は ln(10)·D·a。
+    """
+    r = a * np.asarray(input_ratio, dtype=float)
+    return 10.0 ** (-absorbance_d * r / (1.0 + r))
 
 
 def simulate_gate(gate: OpticalGate, controls: list[LightPulse], temperature_k: float,
