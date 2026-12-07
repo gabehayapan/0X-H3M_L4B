@@ -154,3 +154,14 @@ def test_photo_rate_ratio_definition():
     by_control = gate_rates(gate, control(1.0), ROOM_TEMPERATURE_K, include_thermal=False).k_ab
     by_probe = gate_rates(gate, dark(100.0), ROOM_TEMPERATURE_K, include_thermal=False).k_ba
     assert photo_rate_ratio(gate, CONTROL_NM) == pytest.approx(by_control / by_probe)
+
+
+def test_simulated_on_off_by_concentration_reproduces_m2_01_table():
+    # D を濃度で変える（ε 固定 → a は一定）。入力 r = 10 にあたる制御光で、シミュレーションの ON/OFF 比が表と一致する
+    expected = {0.5: 2.8, 1.0: 8.1, 2.0: 66.0, 3.0: 534.0}
+    for d, ratio in expected.items():
+        gate = OpticalGate(make_switch(), d / (EPS_B_PROBE * PATH_CM), PATH_CM, PROBE_NM, 1.0)
+        a = photo_rate_ratio(gate, CONTROL_NM)
+        on, off = transfer_curve(gate, CONTROL_NM, np.array([0.0, 10.0 / a]), ROOM_TEMPERATURE_K,
+                                 include_thermal=False)
+        assert on / off == pytest.approx(ratio, rel=0.02)
